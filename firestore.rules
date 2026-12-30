@@ -1,0 +1,396 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    // Google 登入或驗證過的 Email 才算數，免得有人用沒驗證的信箱冒充別人。
+    function verified() { return signedIn() && request.auth.token.get('email_verified', false) == true && request.auth.token.get('email', '') != ''; }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function text(value, max) { return value is string && value.size() > 0 && value.size() <= max; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    // 頭像只接受縮小後的 JPEG，不能放外部網址。
+    function validPerson(p) {
+      return text(p.name, 20) && text(p.look, 20) && text(p.color, 20)
+        && p.diet is string && p.diet.size() <= 100
+        && (!('freeUntil' in p) || p.freeUntil is int)
+        && p.birthday is string && (p.birthday == '' || p.birthday.matches('^[0-1][0-9]-[0-3][0-9]$'))
+        && p.pay is string && p.pay.size() <= 200
+        && validPhoto(p.photo);
+    }
+    function validPhoto(photo) {
+      return photo is string && photo.size() <= 40000 && (photo == '' || photo.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'));
+    }
+    // 聊天室：只能用自己的名義說話，內容送出後不能改。
+    function newMessage() {
+      return request.resource.data.keys().hasOnly(['by', 'kind', 'text', 'createdAt', 'likes', 'picks'])
+        && request.resource.data.by == uid()
+        && request.resource.data.kind in ['text', 'sticker', 'dice', 'draw', 'rps', 'poke']
+        && text(request.resource.data.text, 300) && request.resource.data.createdAt is int
+        && request.resource.data.likes == {} && request.resource.data.picks == {};
+    }
+    // 按表情只能改自己那一格；猜拳只能出一次，出了不能改。
+    function reacting() {
+      return changed().hasOnly(['likes'])
+          && request.resource.data.likes.diff(resource.data.likes).affectedKeys().hasOnly([uid()])
+          && request.resource.data.likes.get(uid(), 'heart') in ['heart', 'laugh', 'good', 'wow', 'sad']
+        || changed().hasOnly(['picks']) && resource.data.kind == 'rps' && !(uid() in resource.data.picks)
+          && request.resource.data.picks.diff(resource.data.picks).affectedKeys().hasOnly([uid()])
+          && request.resource.data.picks[uid()] in ['rock', 'paper', 'scissors'];
+    }
+
+    // 角色與一人桌：只有本人能讀寫。
+    match /users/{userId} {
+      allow read: if signedIn() && uid() == userId;
+      allow create, update: if signedIn() && uid() == userId
+        && request.resource.data.keys().hasOnly(['name', 'look', 'color', 'photo', 'diet', 'pay', 'birthday', 'theme'])
+        && text(request.resource.data.get('theme', 'stirfry'), 20)
+        && validPerson(request.resource.data);
+
+      // 理財資料：本人可讀可寫；本人在 books 裡加入的 Email，依權限「可讀」或「可寫」。
+      function book() { return get(/databases/$(database)/documents/books/$(userId)).data; }
+      function canRead() { return signedIn() && (uid() == userId || (verified() && myEmail() in book().emails)); }
+      function canWrite() { return signedIn() && (uid() == userId || (verified() && myEmail() in book().emails && myEmail() in book().writers)); }
+      match /spends/{id} {
+        allow read: if canRead();
+        allow delete: if canWrite();
+        allow create: if canWrite() && text(request.resource.data.name, 40)
+          && request.resource.data.amount is int && request.resource.data.amount > 0;
+      }
+      // 股票、外幣、分期、起始現金和自己填的股價。
+      match /assets/{id} {
+        function a() { return request.resource.data; }
+        function above(value) { return value is number && value > 0 && value <= 1000000000000; }
+        function day(value) { return value is string && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+        function share() { return a().market in ['TW', 'US'] && a().symbol is string && a().symbol.matches('^[0-9A-Z.-]{1,10}$'); }
+        allow read: if canRead();
+        allow delete: if canWrite();
+        allow create, update: if canWrite() && a().createdAt is int && (
+          (a().kind == 'lot' && share() && text(a().name, 40) && above(a().shares) && above(a().price) && day(a().date) && (!('fx' in a()) || above(a().fx)))
+          || (a().kind == 'price' && share() && above(a().price))
+          || (a().kind == 'fx' && a().currency is string && a().currency.matches('^[A-Z]{3}$') && a().amount is int && above(a().amount) && (!('cost' in a()) || above(a().cost)))
+          || (a().kind == 'open' && a().amount is int)
+          || (a().kind == 'loan' && text(a().name, 40) && a().principal is int && above(a().principal) && a().months is int && a().months >= 1 && a().months <= 480
+            && a().apr is number && a().apr >= 0 && a().apr <= 30 && a().fee is int && a().fee >= 0 && day(a().start)));
+      }
+      // 世界名額：編號只有 1 到 4，加上一人桌最多 5 個。
+      // 還坐在那一桌時，不能把名額改給別桌或刪掉。
+      match /worlds/{slot} {
+        function tablePath() { return /databases/$(database)/documents/tables/$(resource.data.tid); }
+        function hasLeft() { return !existsAfter(tablePath()) || !(uid() in getAfter(tablePath()).data.memberIds); }
+        allow read: if signedIn() && uid() == userId;
+        allow create: if signedIn() && uid() == userId && slot in ['1', '2', '3', '4'] && text(request.resource.data.tid, 40);
+        allow update: if signedIn() && uid() == userId && text(request.resource.data.tid, 40) && hasLeft();
+        allow delete: if signedIn() && uid() == userId && hasLeft();
+      }
+      match /wishes/{id} {
+        allow read, delete: if signedIn() && uid() == userId;
+        allow create: if signedIn() && uid() == userId && text(request.resource.data.name, 60);
+      }
+      // 情侶名額：只有 now 這一格，所以每人最多一個情侶世界。還在裡面時不能換或刪。
+      match /love/{one} {
+        function couplePath() { return /databases/$(database)/documents/couples/$(resource.data.cid); }
+        function hasLeftCouple() { return !existsAfter(couplePath()) || !(uid() in getAfter(couplePath()).data.memberIds); }
+        allow read: if signedIn() && uid() == userId;
+        allow create: if signedIn() && uid() == userId && one == 'now' && text(request.resource.data.cid, 40);
+        allow update: if signedIn() && uid() == userId && text(request.resource.data.cid, 40) && hasLeftCouple();
+        allow delete: if signedIn() && uid() == userId && hasLeftCouple();
+      }
+    }
+
+    // 理財的共用名單：誰可以看、誰可以改。只有本人能設定；名單裡的人讀得到，才知道有誰分享給自己。
+    match /books/{userId} {
+      function listOk(list) { return list is list && list.size() <= 20; }
+      allow read: if signedIn() && (uid() == userId || (verified() && myEmail() in resource.data.emails));
+      allow create, update: if signedIn() && uid() == userId
+        && request.resource.data.keys().hasOnly(['name', 'emails', 'writers', 'updatedAt'])
+        && text(request.resource.data.name, 20) && listOk(request.resource.data.emails) && listOk(request.resource.data.writers)
+        && request.resource.data.emails.hasAll(request.resource.data.writers);
+      allow delete: if signedIn() && uid() == userId;
+    }
+
+    // 旅程：建立的人，和他綁定了 Gmail 的成員，可以讀寫支出；只有建立的人能改旅程和成員。
+    match /trips/{tid} {
+      function trip() { return get(/databases/$(database)/documents/trips/$(tid)).data; }
+      function aboard(t) { return signedIn() && (t.owner == uid() || (verified() && myEmail() in t.emails)); }
+      function validTrip() {
+        let t = request.resource.data;
+        return t.keys().hasOnly(['name', 'owner', 'start', 'end', 'currency', 'emails', 'people', 'createdAt'])
+          && text(t.name, 40) && t.owner == uid()
+          && t.start is string && t.start.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && t.end is string && t.end.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && t.start <= t.end
+          && t.currency is string && t.currency.matches('^[A-Z]{3}$')
+          && t.emails is list && t.emails.size() <= 30
+          && t.people is map && t.people.size() >= 1 && t.people.size() <= 30 && uid() in t.people;
+      }
+      allow read: if aboard(resource.data);
+      allow create: if signedIn() && validTrip();
+      allow update: if signedIn() && resource.data.owner == uid() && validTrip()
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if signedIn() && resource.data.owner == uid();
+
+      match /bills/{id} {
+        allow read, delete: if aboard(trip());
+        allow create, update: if aboard(trip())
+          && text(request.resource.data.name, 40) && request.resource.data.payerId in trip().people
+          && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.items is list && request.resource.data.items.size() > 0 && request.resource.data.items.size() <= 50
+          && request.resource.data.rate is number && request.resource.data.rate >= 0
+          && request.resource.data.cardId is string;
+      }
+      // 已經還的錢：記了不能改，記錯就刪掉重記。
+      match /paid/{id} {
+        allow read, delete: if aboard(trip());
+        allow create: if aboard(trip())
+          && request.resource.data.from in trip().people && request.resource.data.to in trip().people
+          && request.resource.data.from != request.resource.data.to
+          && request.resource.data.amount is int && request.resource.data.amount > 0;
+      }
+      match /cards/{id} {
+        allow read, delete: if aboard(trip());
+        allow create, update: if aboard(trip())
+          && request.resource.data.owner in trip().people && text(request.resource.data.name, 30)
+          && request.resource.data.rate is number && request.resource.data.rate >= 0 && request.resource.data.rate <= 50
+          && request.resource.data.fee is number && request.resource.data.fee >= 0 && request.resource.data.fee <= 10
+          && request.resource.data.cap is int && request.resource.data.cap >= 0;
+      }
+    }
+
+    // 情侶世界：只有裡面的兩個人能讀寫。
+    match /couples/{cid} {
+      function pair() { return get(/databases/$(database)/documents/couples/$(cid)).data; }
+      function inPair() { return signedIn() && uid() in pair().memberIds; }
+      function mine() { return request.resource.data.people[uid()]; }
+      function hasSeat() { return getAfter(/databases/$(database)/documents/users/$(uid())/love/now).data.cid == cid; }
+      function validSince() { return request.resource.data.since is string && (request.resource.data.since == '' || request.resource.data.since.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')); }
+      function onlyMyself() { return request.resource.data.people.diff(resource.data.people).affectedKeys().hasOnly([uid()]) && validPerson(mine()); }
+
+      // 還缺一個人時，拿到連結的人看得到是誰邀請的；滿兩人或有人離開後就看不到。
+      allow get: if signedIn() && (uid() in resource.data.memberIds || (resource.data.memberIds.size() == 1 && resource.data.closed == false));
+      allow list: if signedIn() && uid() in resource.data.memberIds;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['memberIds', 'people', 'since', 'closed', 'createdAt'])
+        && request.resource.data.memberIds == [uid()] && request.resource.data.people.keys().hasOnly([uid()])
+        && request.resource.data.closed == false && validSince() && validPerson(mine()) && hasSeat();
+      allow update: if signedIn() && (
+        // 第二個人加入。
+        (!(uid() in resource.data.memberIds) && resource.data.memberIds.size() == 1 && resource.data.closed == false
+          && changed().hasOnly(['memberIds', 'people'])
+          && request.resource.data.memberIds == resource.data.memberIds.concat([uid()])
+          && onlyMyself() && hasSeat())
+        // 離開：只能移除自己，之後不能再加入別人。
+        || (uid() in resource.data.memberIds && changed().hasOnly(['memberIds', 'closed'])
+          && request.resource.data.closed == true
+          && request.resource.data.memberIds == resource.data.memberIds.removeAll([uid()]))
+        // 改自己的角色，或改在一起的日期。
+        || (uid() in resource.data.memberIds && changed().hasOnly(['people']) && onlyMyself())
+        || (uid() in resource.data.memberIds && changed().hasOnly(['since']) && validSince())
+        // 換情侶世界的頭像。
+        || (uid() in resource.data.memberIds && changed().hasOnly(['photo']) && validPhoto(request.resource.data.photo)));
+      // 只剩自己時才能整個刪掉，不會刪到對方的。
+      allow delete: if signedIn() && resource.data.memberIds == [uid()];
+
+      // 共同記帳：先付的人一定是這兩人之一，分擔的錢不會超過總額。
+      match /spends/{id} {
+        allow read, delete: if inPair();
+        allow create: if inPair() && request.resource.data.by == uid() && text(request.resource.data.name, 40)
+          && request.resource.data.amount is int && request.resource.data.amount > 0
+          && request.resource.data.payer in pair().people
+          && request.resource.data.owe is int && request.resource.data.owe >= 0 && request.resource.data.owe <= request.resource.data.amount;
+      }
+      // 紀念日、清單、存錢、紙條和每日一問。
+      match /notes/{id} {
+        allow read, delete: if inPair();
+        allow create: if inPair() && request.resource.data.by == uid() && text(request.resource.data.name, 60)
+          && request.resource.data.get('text', '') is string && request.resource.data.get('text', '').size() <= 300;
+      }
+      match /push/{who} {
+        allow read: if inPair();
+        allow create, update: if inPair() && uid() == who
+          && request.resource.data.keys().hasOnly(['subs'])
+          && request.resource.data.subs is list && request.resource.data.subs.size() <= 5;
+        allow delete: if inPair();
+      }
+      // 聊天室：只能收回自己的；只剩自己、要整個刪掉時才能刪對方的。
+      match /chat/{id} {
+        allow read: if inPair();
+        allow create: if inPair() && newMessage();
+        allow update: if inPair() && reacting();
+        allow delete: if inPair() && (resource.data.by == uid() || pair().memberIds == [uid()]);
+      }
+    }
+
+    // 收款帳號：本人，或還欠他錢的人登記要付款後才讀得到。還清後就看不到了。
+    match /payouts/{owner} {
+      function owesOwner(tid, transferId) {
+        let t = get(/databases/$(database)/documents/tables/$(tid)/transfers/$(transferId)).data;
+        return t.from == uid() && t.to == owner && t.paid == false;
+      }
+      function peek() { return get(/databases/$(database)/documents/payouts/$(owner)/peeks/$(uid())).data; }
+      allow get: if signedIn() && (uid() == owner || owesOwner(peek().tid, peek().transfer));
+      allow create, update: if signedIn() && uid() == owner
+        && request.resource.data.keys().hasOnly(['methods'])
+        && request.resource.data.methods is list && request.resource.data.methods.size() <= 6;
+      allow delete: if signedIn() && uid() == owner;
+
+      // 誰看過帳號：本人看得到，看的人刪不掉。
+      match /peeks/{viewer} {
+        allow read: if signedIn() && uid() == owner;
+        allow create, update: if signedIn() && uid() == viewer
+          && request.resource.data.keys().hasOnly(['tid', 'transfer', 'name', 'createdAt'])
+          && text(request.resource.data.name, 20)
+          && owesOwner(request.resource.data.tid, request.resource.data.transfer);
+      }
+    }
+
+    // 邀請卡：拿到連結的人看得到桌名和桌長；不能列出全部。
+    match /invites/{tid} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && getAfter(/databases/$(database)/documents/tables/$(tid)).data.hostId == uid()
+        && request.resource.data.keys().hasOnly(['name', 'hostName'])
+        && text(request.resource.data.name, 40) && text(request.resource.data.hostName, 20);
+      allow update: if signedIn()
+        && get(/databases/$(database)/documents/tables/$(tid)).data.hostId == uid()
+        && changed().hasOnly(['name']) && text(request.resource.data.name, 40);
+      allow delete: if signedIn()
+        && get(/databases/$(database)/documents/tables/$(tid)).data.hostId == uid();
+    }
+
+    match /tables/{tid} {
+      function table() { return get(/databases/$(database)/documents/tables/$(tid)).data; }
+      function isMember() { return signedIn() && uid() in table().memberIds; }
+      function isHost() { return signedIn() && table().hostId == uid(); }
+      function me() { return request.resource.data.people[uid()]; }
+      function hasWorld() {
+        return me().slot in ['1', '2', '3', '4']
+          && getAfter(/databases/$(database)/documents/users/$(uid())/worlds/$(me().slot)).data.tid == tid;
+      }
+      // 大廳風格和關掉的功能。
+      function validLook() {
+        return request.resource.data.off is list && request.resource.data.off.size() <= 10 && text(request.resource.data.theme, 20);
+      }
+      function peopleChanged() { return request.resource.data.people.diff(resource.data.people).affectedKeys(); }
+      function peopleAdded() { return request.resource.data.people.diff(resource.data.people).addedKeys(); }
+
+      allow read: if signedIn() && uid() in resource.data.memberIds;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'hostId', 'memberIds', 'people', 'off', 'theme', 'createdAt'])
+        && validLook()
+        && text(request.resource.data.name, 40)
+        && request.resource.data.hostId == uid()
+        && request.resource.data.memberIds == [uid()]
+        && request.resource.data.people.keys().hasOnly([uid()])
+        && validPerson(me()) && me().guest == false && hasWorld();
+      allow update: if signedIn() && (
+        // 用連結入座：只能加自己。每桌最多 30 人。
+        (!(uid() in resource.data.memberIds)
+          && changed().hasOnly(['memberIds', 'people'])
+          && request.resource.data.memberIds == resource.data.memberIds.concat([uid()])
+          && request.resource.data.memberIds.size() <= 30
+          && peopleChanged().hasOnly([uid()])
+          && validPerson(me()) && me().guest == false && hasWorld())
+        // 離開：只能移除自己，桌長要用收桌。
+        || (uid() in resource.data.memberIds && uid() != resource.data.hostId
+          && changed().hasOnly(['memberIds'])
+          && request.resource.data.memberIds == resource.data.memberIds.removeAll([uid()]))
+        // 改自己的角色。
+        || (uid() in resource.data.memberIds
+          && changed().hasOnly(['people'])
+          && peopleChanged().hasOnly([uid()])
+          && validPerson(me()) && me().guest == false
+          && me().slot == resource.data.people[uid()].slot)
+        // 桌長改桌名。
+        || (uid() == resource.data.hostId && changed().hasOnly(['name']) && text(request.resource.data.name, 40))
+        // 桌長布置大廳、開關功能。
+        || (uid() == resource.data.hostId && changed().hasOnly(['off', 'theme']) && validLook())
+        // 桌長換這一桌的頭像。
+        || (uid() == resource.data.hostId && changed().hasOnly(['photo']) && validPhoto(request.resource.data.photo))
+        // 桌長代加沒用網頁的朋友：只能新增，不能改別人。
+        || (uid() == resource.data.hostId
+          && changed().hasOnly(['people'])
+          && peopleChanged() == peopleAdded()
+          && request.resource.data.people.size() <= 40));
+      allow delete: if signedIn() && uid() == resource.data.hostId;
+
+      match /meets/{mid} {
+        function canManage() { return resource.data.by == uid() || isHost(); }
+        // 投票、有空時段、到場和點餐：只能改自己那一格。
+        function ownOnly(field) {
+          return !(field in changed())
+            || request.resource.data[field].diff(resource.data[field]).affectedKeys().hasOnly([uid()]);
+        }
+        allow read: if isMember();
+        allow create: if isMember() && text(request.resource.data.name, 40)
+          && request.resource.data.by == uid()
+          && request.resource.data.slots == {} && request.resource.data.free == {}
+          && request.resource.data.places == {} && request.resource.data.votes == {}
+          && request.resource.data.arrivals == {} && request.resource.data.orders == {}
+          && request.resource.data.chores is map && request.resource.data.chores.size() <= 10
+          && request.resource.data.absent == {} && request.resource.data.ratings == {}
+          && request.resource.data.games == {} && request.resource.data.card == null && request.resource.data.deadline == 0
+          && request.resource.data.note == ''
+          && request.resource.data.slotId == '' && request.resource.data.placeId == '';
+        allow update: if isMember()
+          && changed().hasOnly(['name', 'slots', 'slotId', 'free', 'places', 'placeId', 'votes', 'arrivals', 'orders', 'chores', 'absent', 'ratings', 'games', 'card', 'deadline', 'note'])
+          && ownOnly('free') && ownOnly('votes') && ownOnly('arrivals') && ownOnly('orders') && ownOnly('ratings')
+          // 截止後不能再投票或提名，除非發起人先改截止時間。
+          && (!changed().hasAny(['free', 'votes', 'places']) || resource.data.deadline == 0
+            || request.time.toMillis() < resource.data.deadline)
+          && (!changed().hasAny(['name', 'slots', 'slotId', 'placeId', 'deadline', 'note']) || canManage())
+          && request.resource.data.note is string && request.resource.data.note.size() <= 200
+          && text(request.resource.data.name, 40);
+        allow delete: if isMember() && canManage();
+      }
+
+      match /bills/{id} {
+        allow read, delete: if isMember();
+        allow create, update: if isMember()
+          && text(request.resource.data.name, 40)
+          && request.resource.data.meetId is string
+          && (request.resource.data.payerId in table().people || request.resource.data.payerId == 'pool')
+          && request.resource.data['service'] is int && request.resource.data['service'] >= 0
+          && request.resource.data.discount is int && request.resource.data.discount >= 0
+          && request.resource.data.items is list
+          && request.resource.data.items.size() > 0 && request.resource.data.items.size() <= 50;
+      }
+
+      // 手機通知的登記：同桌的人讀得到（才送得出通知），只能改自己的。內容只有推播位址，沒有私鑰就不能用。
+      match /push/{who} {
+        allow read: if isMember();
+        allow create, update: if isMember() && uid() == who
+          && request.resource.data.keys().hasOnly(['subs'])
+          && request.resource.data.subs is list && request.resource.data.subs.size() <= 5;
+        allow delete: if isMember() && (uid() == who || isHost());
+      }
+
+      // 聊天室：只能收回自己的，桌長可以刪不適合的訊息。
+      match /chat/{id} {
+        allow read: if isMember();
+        allow create: if isMember() && newMessage();
+        allow update: if isMember() && reacting();
+        allow delete: if isMember() && (resource.data.by == uid() || isHost());
+      }
+
+      // 公費進出：記錄後不能改，只有記的人或桌長能刪。
+      match /pool/{id} {
+        allow read: if isMember();
+        allow create: if isMember() && request.resource.data.by == uid()
+          && request.resource.data.who in table().people
+          && request.resource.data.amount is int && request.resource.data.amount != 0;
+        allow delete: if isMember() && (resource.data.by == uid() || isHost());
+      }
+
+      // 轉帳：金額不能改，只能標記已還；已還的紀錄只有桌長能刪。
+      match /transfers/{id} {
+        allow read: if isMember();
+        allow create: if isMember()
+          && request.resource.data.from in table().people && request.resource.data.to in table().people
+          && request.resource.data.amount is int && request.resource.data.amount > 0
+          && request.resource.data.paid == false;
+        allow update: if isMember() && changed().hasOnly(['paid', 'createdAt']) && request.resource.data.paid is bool;
+        allow delete: if isMember() && (resource.data.paid == false || isHost());
+      }
+    }
+  }
+}

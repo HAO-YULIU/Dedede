@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.firebase/
+.vercel/
+*.log
+.env.local
+*-adminsdk-*.json
+serviceAccount*.json
+*-debug.log
