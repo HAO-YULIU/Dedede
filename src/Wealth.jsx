@@ -5,6 +5,8 @@ import { ask, askDelete, copyText } from './ask.jsx';
 import { Bars, Spark, Split, Trend, TwoBars } from './Chart.jsx';
 import { dateInput, fixedState, incomeVsSpend, monthKey, monthParts, monthReport, noonOf } from './diary.js';
 import { Choice, Fixed, Ledger, exportLedger, sure } from './Ledger.jsx';
+import { adviceAsk, adviceSchema, readAdvice } from './advice.js';
+import { agree, agreed, askAI, hasAI } from './ai.js';
 import { healthCheck } from './health.js';
 import { Prize } from './Prize.jsx';
 import { useQuotes, useRateDays, useRates, getQuotes } from './quotes.js';
@@ -139,10 +141,21 @@ function SharedWithMe({ user }) {
 
 const LEVEL = { good: '很好', watch: '留意', none: '資料不夠' };
 function Health(props) {
+  const run = useAction();
+  const [advice, setAdvice] = useState(null);
   const { list, months, partial } = healthCheck(props);
+  const askTeacher = async () => {
+    if (!agreed()) {
+      if (!await ask({ title: '請 AI 給建議', text: '會把上面的比例和支出分類傳給 Google 的 AI，不會傳姓名、股票名稱和每一筆紀錄。免費方案的內容可能會被 Google 用來改進服務。', yes: '我知道了', no: '先不要' })) return;
+      agree();
+    }
+    run.once(async () => { const r = monthReport(props.entries, monthKey(props.now), props.now); setAdvice(readAdvice(await askAI(adviceSchema, [adviceAsk(list, r.cats, r.spent)]))); });
+  };
   return (
     <Slip title="理財健檢" note={months ? (partial ? '看這個月' : `看最近 ${months} 個月`) : ''}>
       <ul className="health">{list.map((x) => <li key={x.id} data-level={x.level}><h3>{x.name}<i>{LEVEL[x.level]}</i></h3><b className="num">{x.value}</b><p>{x.text}</p></li>)}</ul>
+      {advice && <section className="advice" aria-live="polite"><p>{advice.summary}</p><ol>{advice.tips.map((t) => <li key={t.title}><b>{t.title}</b>{t.text}</li>)}</ol><small>由 AI 產生，可能有錯，做決定前請自己再想一下。</small></section>}
+      {hasAI && months > 0 && <button className="btn" disabled={run.busy} onClick={askTeacher}>{run.busy ? 'AI 正在想…' : advice ? '再問一次' : '請 AI 給 3 個建議'}</button>}
       <p className="muted"><small>用你記的資料算的，標準是常見的理財參考值，不是投資建議。</small></p>
     </Slip>
   );

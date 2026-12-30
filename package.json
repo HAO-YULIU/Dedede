@@ -13,7 +13,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:pages": "VITE_BASE=/Dedede/ VITE_API=https://kaizhuo-tau.vercel.app vite build",
-    "test": "node --test tests/ledger.test.js tests/finance.test.js tests/quote.test.js tests/invoice.test.js tests/trend.test.js",
+    "test": "node --test tests/ledger.test.js tests/finance.test.js tests/quote.test.js tests/invoice.test.js tests/trend.test.js tests/advice.test.js",
     "emulators": "npx firebase-tools@14.27.0 emulators:start --only auth,firestore --project momey-84c2d",
     "test:rules": "node --test tests/rules.test.js"
   },
