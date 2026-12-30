@@ -51,8 +51,8 @@ export function Spark({ closes }) {
 }
 
 const shortDay = (ms) => dayText(ms).replace(/（.*/, '');
-/** 折線：手上的股票這一個月值多少。滑過去或用左右鍵看每一天。points：[[時間, 金額]] */
-export function Trend({ points }) {
+/** 折線：近一個月的變化。滑過去或用左右鍵看每一天。points：[[時間, 數字]]；show 把數字寫成給人看的樣子。 */
+export function Trend({ points, title = '持股市值走勢', what = '市值', unit = ' 元', show = money, foot, children }) {
   const [on, setOn] = useState(null);
   if (points.length < 2) return null;
   const values = points.map(([, v]) => v);
@@ -66,19 +66,20 @@ export function Trend({ points }) {
   const pick = (e) => { const box = e.currentTarget.getBoundingClientRect(); setOn(Math.max(0, Math.min(last, Math.round((((e.clientX - box.left) / box.width) * 320 - 6) / 308 * last)))); };
   const key = (e) => { const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (step) { e.preventDefault(); setOn(Math.max(0, Math.min(last, at + step))); } };
   return (
-    <Slip title="持股市值走勢" note="近一個月">
+    <Slip title={title} note="近一個月">
+      {children}
       <figure className="trend">
-        <figcaption aria-live="polite"><span>{dayText(when)}</span><b className="num">{money(value)} 元</b>{at > 0 && <small className={change > 0 ? 'rise' : change < 0 ? 'fall' : ''}>比 {dayText(points[0][0])}{change === 0 ? '一樣' : `${change > 0 ? '多' : '少'} ${money(Math.abs(change))} 元`}</small>}</figcaption>
-        <svg viewBox="0 0 320 104" preserveAspectRatio="none" tabIndex="0" role="img" aria-label={`近一個月最低 ${money(low)} 元，最高 ${money(high)} 元，左右鍵看每一天`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setOn(null)} onKeyDown={key} onBlur={() => setOn(null)}>
+        <figcaption aria-live="polite"><span>{dayText(when)}</span><b className="num">{show(value)}{unit}</b>{at > 0 && <small className={change > 0 ? 'rise' : change < 0 ? 'fall' : ''}>比 {dayText(points[0][0])}{change === 0 ? '一樣' : `${change > 0 ? '多' : '少'} ${show(Math.abs(change))}${unit}`}</small>}</figcaption>
+        <svg viewBox="0 0 320 104" preserveAspectRatio="none" tabIndex="0" role="img" aria-label={`近一個月最低 ${show(low)}${unit}，最高 ${show(high)}${unit}，左右鍵看每一天`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setOn(null)} onKeyDown={key} onBlur={() => setOn(null)}>
           <path d="M6 16h308M6 96h308" stroke="var(--line)" vectorEffect="non-scaling-stroke" />
           {on !== null && <path d={`M${x(at)} 8v92`} stroke="var(--field)" vectorEffect="non-scaling-stroke" />}
           <polyline points={points.map(([, v], i) => `${x(i)},${y(v)}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           {[[13, 'var(--paper)'], [9, 'var(--accent)']].map(([size, color]) => <path key={size} d={`M${x(at)} ${y(value)}h.01`} stroke={color} strokeWidth={size} strokeLinecap="round" vectorEffect="non-scaling-stroke" />)}
         </svg>
-        <p className="ends"><span>{shortDay(points[0][0])}</span><span>最低 {money(low)}，最高 {money(high)}</span><span>{shortDay(points[last][0])}</span></p>
-        <details className="fold"><summary>看數字</summary><table className="matrix wide-table"><thead><tr><th>日期</th><th>市值（元）</th></tr></thead><tbody>{points.map(([t, v]) => <tr key={t}><th scope="row">{dayText(t)}</th><td>{money(v)}</td></tr>).reverse()}</tbody></table></details>
+        <p className="ends"><span>{shortDay(points[0][0])}</span><span>最低 {show(low)}，最高 {show(high)}</span><span>{shortDay(points[last][0])}</span></p>
+        <details className="fold"><summary>看數字</summary><table className="matrix wide-table"><thead><tr><th>日期</th><th>{what}{unit && `（${unit.trim()}）`}</th></tr></thead><tbody>{points.map(([t, v]) => <tr key={t}><th scope="row">{dayText(t)}</th><td>{show(v)}</td></tr>).reverse()}</tbody></table></details>
       </figure>
-      <p className="muted"><small>用現在的股數和今天的匯率計算，只看股價漲跌的影響。</small></p>
+      <p className="muted"><small>{foot || '用現在的股數和今天的匯率計算，只看股價漲跌的影響。'}</small></p>
     </Slip>
   );
 }

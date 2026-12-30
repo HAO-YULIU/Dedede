@@ -141,5 +141,24 @@ export function stockTrend(stocks, rate) {
   return days.map((d) => [(d * 24 + 4) * 3600000, Math.round(sum(lines, (l) => l.closes.filter(([t]) => dayNumber(t) <= d).at(-1)[1] * l.times))]); // 台灣中午 12 點
 }
 
+/**
+ * 近一個月每天的淨資產：[[時間, 金額]]。每一天都用總覽同一套算法，所以最後一天一定等於總覽的數字。
+ * 記帳看日期、股票看買進日和那天的收盤價；外幣和匯率用現在的。分期從借的那個月開始算負債。
+ */
+export function netTrend({ entries, assets, quotes, twd, now = Date.now(), days = 30 }) {
+  const today = dateInput(now);
+  return Array.from({ length: days + 1 }, (_, i) => {
+    const at = now - (days - i) * 86400000;
+    const day = dateInput(at);
+    const then = Object.fromEntries(Object.entries(quotes).map(([id, q]) => {
+      const closes = q.closes || [];
+      const close = closes.filter(([t]) => dateInput(t) <= day).at(-1) || closes[0];
+      return [id, day === today || !close ? q : { ...q, price: close[1] }];
+    }));
+    const had = assets.filter((a) => (a.kind === 'lot' ? a.date <= day : a.kind === 'loan' ? day === today || dateInput(a.createdAt || now) <= day || addMonths(a.start, -1) <= day : true));
+    return [at, overview({ entries: entries.filter((e) => dateInput(e.createdAt) <= day), assets: had, quotes: then, twd, now: at }).net];
+  });
+}
+
 export const showShares = (n) => n.toLocaleString('zh-TW', { maximumFractionDigits: 4 });
 export const showPrice = (n, currency) => n.toLocaleString('zh-TW', { minimumFractionDigits: digitsOf(currency), maximumFractionDigits: 2 });

@@ -1,23 +1,25 @@
 // 個人金融與資產管理：總覽、記帳、報表、股票、外幣、分期、固定支出和共用權限。
 // owner 是這份資料的主人；看別人分享的資料時，用的是同一組畫面，只是依權限收起不能按的東西。
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ask, askDelete, copyText } from './ask.jsx';
 import { Bars, Spark, Split, Trend, TwoBars } from './Chart.jsx';
 import { dateInput, fixedState, incomeVsSpend, monthKey, monthParts, monthReport, noonOf } from './diary.js';
 import { Choice, Fixed, Ledger, exportLedger, sure } from './Ledger.jsx';
-import { useQuotes, useRates, getQuotes } from './quotes.js';
+import { healthCheck } from './health.js';
+import { Prize } from './Prize.jsx';
+import { useQuotes, useRateDays, useRates, getQuotes } from './quotes.js';
 import { CURRENCIES, currencyName, digitsOf, rateOn, rateText, readMoney, showMoney } from './rates.js';
 import { Disc, Icon, Say } from './icons.jsx';
-import { Passbook } from './passbook.jsx';
+import { Banknote, Passbook, StampCard } from './passbook.jsx';
 import { boxOf, drop, put, saveBook, useDocument, useList, useSharedBooks } from './store.js';
 import { cleanEmail, goodEmail } from './tools.js';
 import { Loading, RateSource, Slip, dateText, dayText, money, tidy, useAction, useNow } from './ui.jsx';
-import { MARKETS, checkLoan, cleanSymbol, loanPlan, overview, quoteId, showPrice, showShares, stockTrend } from './wealth.js';
+import { MARKETS, checkLoan, cleanSymbol, loanPlan, netTrend, overview, quoteId, showPrice, showShares, stockTrend } from './wealth.js';
 
-const TABS = [['home', '總覽'], ['spend', '記帳'], ['report', '報表'], ['stock', '股票'], ['fx', '外幣'], ['loan', '分期'], ['fixed', '固定支出'], ['share', '共用']];
+const TABS = [['home', '總覽'], ['spend', '記帳'], ['report', '報表'], ['stock', '股票'], ['fx', '外幣'], ['loan', '分期'], ['fixed', '固定支出'], ['prize', '對獎'], ['share', '共用']];
 // 手機底部的 5 個入口；一個入口裡有好幾頁時，在頁面上方切換。
-const GROUPS = [['home', '總覽', ['home']], ['spend', '記帳', ['spend', 'report', 'fixed']], ['stock', '投資', ['stock', 'fx']], ['loan', '分期', ['loan']], ['share', '共用', ['share']]];
-const OWN_ONLY = ['fixed', 'share'];
+const GROUPS = [['home', '總覽', ['home']], ['spend', '記帳', ['spend', 'report', 'fixed', 'prize']], ['stock', '投資', ['stock', 'fx']], ['loan', '分期', ['loan']], ['share', '共用', ['share']]];
+const OWN_ONLY = ['fixed', 'prize', 'share'];
 const twd = (n) => money(Math.round(n));
 const two = (n) => n.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const signed = (n) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${twd(Math.abs(n))}`;
@@ -66,6 +68,7 @@ function Inside({ user, uid, owner, own, book, asked }) {
       {tab === 'fx' && <Foreign {...props} />}
       {tab === 'loan' && <Loans {...props} />}
       {tab === 'fixed' && <Fixed box={box} entries={entries} notes={notes} />}
+      {tab === 'prize' && <Prize {...props} />}
       {tab === 'share' && <Share {...props} />}
     </main>
   );
@@ -93,6 +96,9 @@ const START = [['spend', '記一筆收入或支出', '薪水、房租、晚餐�
 function Home({ box, entries, assets, notes, sum, market, rates, retry, run, canWrite, base, own, user, now }) {
   const due = own ? notes.filter((n) => n.kind === 'fixed').map((n) => ({ n, s: fixedState(n, entries, now) })).filter(({ s }) => !s.paid && s.left <= 0) : [];
   const empty = own && !entries.length && !assets.length;
+  const today = dateInput(now);
+  const prices = Object.values(market.quotes).map((q) => q.price).join();
+  const line = useMemo(() => (empty || market.busy || rates === undefined ? [] : netTrend({ entries, assets, quotes: market.quotes, twd: rates?.twd, now })), [entries, assets, market.busy, prices, rates, today]);
   const opening = async () => {
     const text = await ask({ title: '記帳以前就有的現金', text: '例如銀行存款。現金 ＝ 這個數字 ＋ 記帳的收入 － 支出。', label: '金額（元）', input: String(sum.opening), max: 12, yes: '儲存' });
     if (text === false) return;
@@ -115,6 +121,7 @@ function Home({ box, entries, assets, notes, sum, market, rates, retry, run, can
         <ul className="lines">{sum.loans.map(({ loan, paid, left, next }) => <li key={loan.id}><span className="grow">{loan.name}<small>付了 {paid}/{loan.months} 期{next && `，下一期 ${dayText(noonOf(next.date))} 要付 ${twd(next.pay)} 元`}</small></span><b className="num">{twd(left)}</b></li>)}</ul>
       </Slip>}
       </div>}
+      <Trend points={line} title="淨資產走勢" what="淨資產" foot="照記帳日期、買進日和每天的收盤價算；外幣和匯率用今天的。" />
       <Slip id="where" title="錢放在哪裡">{empty ? <p className="muted">開始記之後，這裡會顯示現金、股票和外幣各佔多少。</p> : <Split label="資產分配" rows={sum.parts.map((p) => ({ id: p.id, name: p.name, value: p.amount, href: href[p.id] }))} />}
         {sum.cash < 0 && <p className="hint">現金是負的，因為只記了支出。填上記帳以前就有的存款，數字才會對。</p>}
         {canWrite && <button className="link" onClick={opening}>{sum.opening ? `起始現金 ${twd(sum.opening)} 元，修改` : '填起始現金（例如銀行存款）'}</button>}</Slip>
@@ -130,7 +137,18 @@ function SharedWithMe({ user }) {
   return <Slip title="別人分享給你的"><ul className="lines rows">{books.map((b) => <li key={b.id}><a href={`#/b/${b.id}`}><span className="grow"><b>{b.name} 的資產</b><small>{b.writers.includes(user.email.toLowerCase()) ? '可以看和修改' : '只能看'}</small></span><span className="state">打開</span></a></li>)}</ul></Slip>;
 }
 
-function Report({ entries, now }) {
+const LEVEL = { good: '很好', watch: '留意', none: '資料不夠' };
+function Health(props) {
+  const { list, months, partial } = healthCheck(props);
+  return (
+    <Slip title="理財健檢" note={months ? (partial ? '看這個月' : `看最近 ${months} 個月`) : ''}>
+      <ul className="health">{list.map((x) => <li key={x.id} data-level={x.level}><h3>{x.name}<i>{LEVEL[x.level]}</i></h3><b className="num">{x.value}</b><p>{x.text}</p></li>)}</ul>
+      <p className="muted"><small>用你記的資料算的，標準是常見的理財參考值，不是投資建議。</small></p>
+    </Slip>
+  );
+}
+
+function Report({ entries, now, sum }) {
   const [back, setBack] = useState(0);
   const key = monthKey(now) - back;
   const { year, month } = monthParts(key);
@@ -144,6 +162,7 @@ function Report({ entries, now }) {
         {r.earned > 0 && <p className="muted">{left >= 0 ? `這個月存下收入的 ${Math.round((left / r.earned) * 100)}%。` : `這個月花得比收入多 ${twd(-left)} 元。`}</p>}
       </Slip>
       <Slip title="支出分類" note={r.spent ? `共 ${twd(r.spent)} 元` : ''}>{r.cats.length ? <Bars rows={r.cats.map((c) => ({ id: c.id, name: c.name, value: c.total }))} total={r.spent} /> : <Say icon="report">這個月還沒有支出。</Say>}</Slip>
+      <Health entries={entries} sum={sum} now={now} />
       <Slip title="最近 6 個月（元）"><TwoBars months={incomeVsSpend(entries, key)} /></Slip>
       {entries.length > 0 && <button className="btn" onClick={() => exportLedger(entries)}>匯出全部紀錄（Excel 可開）</button>}
     </>
@@ -231,6 +250,19 @@ function Stocks({ box, assets, sum, market, rates, retry, run, canWrite }) {
 }
 
 const MONEY = CURRENCIES.filter(([code]) => code !== 'TWD');
+function RateTrend({ held }) {
+  const days = useRateDays();
+  const codes = [...new Set([...held, 'USD', 'JPY', 'EUR'])].slice(0, 6);
+  const [pick, setPick] = useState('');
+  const code = codes.includes(pick) ? pick : codes[0];
+  const points = (days || []).filter((d) => d.twd[code] > 0).map((d) => [noonOf(d.date), d.twd[code]]);
+  if (points.length < 2) return days ? null : <p className="muted sources"><small>正在查近一個月的匯率…</small></p>;
+  return (
+    <Trend key={code} points={points} title="匯率走勢" what="1 單位換多少台幣" unit="" show={rateText} foot="1 單位外幣換多少台幣，每 3 天一筆。">
+      <div className="chips" role="group" aria-label="看哪個幣別">{codes.map((c) => <button key={c} aria-pressed={c === code} onClick={() => setPick(c)}>{currencyName(c)}</button>)}</div>
+    </Trend>
+  );
+}
 function Foreign({ box, sum, rates, retry, run, canWrite }) {
   const [f, setF] = useState({ currency: 'USD', amount: '', cost: '' });
   const [open, setOpen] = useState(canWrite && !sum.foreign.length);
@@ -253,10 +285,10 @@ function Foreign({ box, sum, rates, retry, run, canWrite }) {
     <>
       <Slip id="fx" title="外幣" note={sum.foreign.length ? `約 ${twd(sum.parts[3].amount)} 元` : ''}>
         {!sum.foreign.length && !canWrite && <p className="muted">沒有外幣。</p>}
-        <ul className="lines">{sum.foreign.map((x) => (
-          <li key={x.currency} className="fx-row"><span className="grow"><b>{showMoney(x.amount, x.currency)}</b><small>{currencyName(x.currency)}{x.rate ? `，1 元換 ${rateText(x.rate)} 台幣` : ''}</small></span>
-            <span className="end"><b className="num">{x.valueTwd === null ? '查不到匯率' : `${twd(x.valueTwd)} 元`}</b>{x.gainTwd !== null && <small className={tone(Math.round(x.gainTwd))}>匯差 {signed(x.gainTwd)}</small>}</span>
-            {canWrite && x.items.map((item) => <button key={item.id} className={x.items.length > 1 ? 'link' : 'tool'} aria-label={`刪除 ${showMoney(item.amount, x.currency)}`} onClick={async () => { if (await askDelete(showMoney(item.amount, x.currency))) run(() => drop(box, 'assets', item.id), '已刪除'); }}>{x.items.length > 1 ? `刪除 ${showMoney(item.amount, x.currency)}` : <Icon name="trash" />}</button>)}</li>))}</ul>
+        {sum.foreign.length > 0 && <ul className="notes">{sum.foreign.map((x) => (
+          <li key={x.currency}><Banknote code={x.currency} name={currencyName(x.currency)} amount={showMoney(x.amount, x.currency)}>
+            <span className="num">{x.valueTwd === null ? '查不到匯率' : `約 ${twd(x.valueTwd)} 台幣`}</span>{x.gainTwd !== null && <span className={`num ${tone(Math.round(x.gainTwd))}`}>匯差 {signed(x.gainTwd)}</span>}</Banknote>
+            {canWrite && <div className="note-acts">{x.items.map((item) => <button key={item.id} className="link" aria-label={`刪除 ${showMoney(item.amount, x.currency)}`} onClick={async () => { if (await askDelete(showMoney(item.amount, x.currency))) run(() => drop(box, 'assets', item.id), '已刪除'); }}>刪除{x.items.length > 1 && ` ${showMoney(item.amount, x.currency)}`}</button>)}</div>}</li>))}</ul>}
         {canWrite && !open && <button className="btn primary wide" onClick={() => setOpen(true)}><Icon name="add" />加外幣</button>}
         {canWrite && open && (
           <form className="stack panel" onSubmit={add} noValidate>
@@ -269,6 +301,7 @@ function Foreign({ box, sum, rates, retry, run, canWrite }) {
         )}
         <RateLine rates={rates} retry={retry} />
       </Slip>
+      <RateTrend held={sum.foreign.map((x) => x.currency)} />
       <Slip title="匯率換算">
         <div className="converter"><input aria-label="金額" value={c.text} inputMode="decimal" onChange={(e) => setC({ ...c, text: tidy(e.target.value) })} />{pick('from')}<button type="button" className="round-btn" aria-label="對調" onClick={() => setC({ ...c, from: c.to, to: c.from })}><Icon name="swap" /></button>{pick('to')}</div>
         <p className="sum"><span>約等於</span><b data-testid="converted">{result === null ? '—' : `${result.toLocaleString('zh-TW', { maximumFractionDigits: digitsOf(c.to) || 0 })} ${currencyName(c.to)}`}</b></p>
@@ -314,7 +347,7 @@ function Loans({ box, sum, run, canWrite }) {
       </Slip>
       {sum.loans.length > 0 && <Slip title="我的分期" note={`還欠 ${twd(sum.debt)} 元`}>{sum.loans.map(({ loan: x, paid, left, next }) => (
         <article key={x.id} className="card-box"><header><h3>{x.name}<small>{twd(x.principal)} 元，{x.months} 期，年利率 {x.apr}%</small></h3><b className="num">{twd(left)}<small>還欠</small></b></header>
-          <div className="meter" role="img" aria-label={`付了 ${paid} 期，共 ${x.months} 期`}><i style={{ width: `${(paid / x.months) * 100}%` }} /></div>
+          <StampCard paid={paid} rows={loanPlan(x).rows} />
           <p className="muted">付了 {paid}/{x.months} 期{next ? `，下一期 ${dayText(noonOf(next.date))} 要付 ${twd(next.pay)} 元` : '，已經付完了'}</p>
           {canWrite && <button className="tool" aria-label={`刪除 ${x.name}`} onClick={async () => { if (await askDelete(x.name, '會從負債裡拿掉。')) run(() => drop(box, 'assets', x.id), '已刪除'); }}><Icon name="trash" /></button>}</article>))}</Slip>}
     </>

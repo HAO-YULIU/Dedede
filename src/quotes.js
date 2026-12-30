@@ -1,5 +1,6 @@
 // 股價：問自己的小程式（api/quote.js），再由它去問證券網站。查不到就用這台裝置上次存的，並標明時間。
 import { useEffect, useState } from 'react';
+import { dateInput } from './diary.js';
 import { getRates } from './rates.js';
 import { API } from './site.js';
 
@@ -45,4 +46,19 @@ export function useRates() {
   const [round, setRound] = useState(0);
   useEffect(() => { let live = true; getRates('latest').then((r) => live && setRates(r)); return () => { live = false; }; }, [round]);
   return { rates, retry: () => setRound((n) => n + 1) };
+}
+
+/** 近一個月的匯率，每 3 天一筆，由舊到新。一次就有全部幣別，換幣別看不用再查。 */
+export function useRateDays() {
+  const [days, setDays] = useState();
+  useEffect(() => {
+    let live = true;
+    const wanted = Array.from({ length: 10 }, (_, i) => dateInput(Date.now() - (30 - i * 3) * 86400000));
+    Promise.all([...wanted, 'latest'].map((day) => getRates(day))).then((list) => {
+      const byDate = new Map(list.filter((r) => r && !r.stale).map((r) => [r.date, r]));
+      if (live) setDays([...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1)));
+    });
+    return () => { live = false; };
+  }, []);
+  return days;
 }

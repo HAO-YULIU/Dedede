@@ -6,9 +6,11 @@ import { toCsv } from './tools.js';
 import { drop, put, swap } from './store.js';
 import { Icon, Say } from './icons.jsx';
 import { Stamp } from './passbook.jsx';
+import { invoiceEntry } from './invoice.js';
+import Scan, { Receipt } from './Scan.jsx';
 import { Slip, clear, dayText, money, saveCsv, tidy, useAction, useNow } from './ui.jsx';
 
-const BLANK = { kind: 'out', name: '', amount: '', cat: '', date: '' };
+const BLANK = { kind: 'out', name: '', amount: '', cat: '', date: '', invoice: null };
 export const wrongAmount = (text) => (!/^\d{1,8}$/.test(text) || +text <= 0) && '請輸入大於 0 的整數金額';
 /** 金額很大時多問一次，防止多打一個 0。 */
 export const sure = (amount, most = 50000) => amount < most || ask({ title: `${money(amount)} 元，對嗎？`, text: '金額有點大，確認一下有沒有多打一個 0。', yes: '沒有錯', no: '我再看看' });
@@ -39,6 +41,7 @@ export function Ledger({ id, box, entries, notes, readOnly, shared }) {
   const [back, setBack] = useState(0);
   const [find, setFind] = useState({ text: '', cat: '' });
   const [error, setError] = useState('');
+  const [scanning, setScanning] = useState(false);
   const set = (more) => { setF((old) => ({ ...old, ...more })); setError(''); };
   const cats = f.kind === 'in' ? IN_CATS : CATS;
   const cat = f.cat || (f.kind === 'in' ? guessInCat : guessCat)(f.name);
@@ -68,17 +71,24 @@ export function Ledger({ id, box, entries, notes, readOnly, shared }) {
     const sameDay = editing && dateInput(editing.createdAt) === date;
     const data = {
       name: f.name.trim(), amount, cat, createdAt: sameDay ? editing.createdAt : date === today ? Date.now() : noon,
-      ...(f.kind === 'in' && { kind: 'in' }), ...(editing?.fixed && { fixed: editing.fixed }),
+      ...(f.kind === 'in' && { kind: 'in' }), ...(editing?.fixed && { fixed: editing.fixed }), ...((editing?.inv || f.invoice) && { inv: editing?.inv || f.invoice.number }),
     };
     if (await run.once(() => (editing ? swap(box, 'spends', editing.id, data) : put(box, 'spends', data)), editing ? '改好了' : '記好了')) {
-      setF(clear(f, { ...BLANK, kind: f.kind, date: f.date })); // 補記好幾天前的帳時，不用每筆重選日期
+      setF(clear(f, { ...BLANK, kind: f.kind, date: f.invoice ? '' : f.date })); // 補記好幾天前的帳時，不用每筆重選日期
       setEditing((old) => (old === editing ? null : old));
       setBack(monthKey(now) - monthKey(data.createdAt));
     }
   };
+  const scanned = (invoice) => {
+    setScanning(false);
+    if (entries.some((e) => e.inv === invoice.number)) return setError(`發票 ${invoice.number} 已經記過了`);
+    if (!invoice.amount) return setError('這張發票的金額是 0 元，不用記帳');
+    const { name, amount, cat: c } = invoiceEntry(invoice);
+    set({ kind: 'out', name, amount: String(amount), cat: c, date: invoice.date, quick: false, invoice });
+  };
   const edit = (e) => {
     setEditing(e);
-    setF({ kind: e.kind || 'out', name: e.name, amount: String(e.amount), cat: e.kind === 'in' && !IN_CATS.some(([c]) => c === e.cat) ? 'income' : e.cat || 'other', date: dateInput(e.createdAt) });
+    setF({ kind: e.kind || 'out', name: e.name, amount: String(e.amount), cat: e.kind === 'in' && !IN_CATS.some(([c]) => c === e.cat) ? 'income' : e.cat || 'other', date: dateInput(e.createdAt), invoice: null });
     setError('');
     top.current?.scrollIntoView({ block: 'start' });
   };
@@ -90,7 +100,7 @@ export function Ledger({ id, box, entries, notes, readOnly, shared }) {
     run.once(() => swap(box, 'notes', limits.map((n) => n.id), { kind: 'limit', name: '每月上限', amount: +tidy(text) }), +tidy(text) ? '上限設好了' : '已取消上限');
   };
   const row = (e, withDay) => (
-    <li key={e.id} className="entry"><span className="cat" data-in={e.kind === 'in' || undefined}><Icon name={catIcon(e)} /></span><span className="grow">{e.name}<small>{withDay && `${dateInput(e.createdAt).replaceAll('-', '/')}，`}{e.kind === 'in' ? inName(e.cat) : catName(e.cat)}</small></span>
+    <li key={e.id} className="entry"><span className="cat" data-in={e.kind === 'in' || undefined}><Icon name={catIcon(e)} /></span><span className="grow">{e.name}<small>{withDay && `${dateInput(e.createdAt).replaceAll('-', '/')}，`}{e.kind === 'in' ? inName(e.cat) : catName(e.cat)}{e.inv && '，有發票'}</small></span>
       <b className={`num ${e.kind === 'in' ? 'fine' : ''}`}>{e.kind === 'in' && '+'}{money(e.amount)}</b>
       {!readOnly && <span className="acts"><button className="tool" aria-label={`修改 ${e.name}`} onClick={() => edit(e)}><Icon name="edit" /></button>
         <button className="tool" aria-label={`刪除 ${e.name}`} onClick={async () => { if (await askDelete(e.name)) { await run(() => drop(box, 'spends', e.id), '已刪除'); if (editing?.id === e.id) stop(); } }}><Icon name="trash" /></button></span>}</li>
@@ -101,7 +111,8 @@ export function Ledger({ id, box, entries, notes, readOnly, shared }) {
       {!readOnly && <Slip id={id} title="記帳" note={`本月 ${money(monthReport(entries, monthKey(now), now).spent)} 元`}>
         <form className="stack" ref={top} onSubmit={save} noValidate>
           {editing && <p className="hint">正在修改「{editing.name}」</p>}
-          <Choice label="種類" options={[['out', '支出'], ['in', '收入']]} value={f.kind} onPick={(kind) => set({ kind, cat: '' })} />
+          <Choice label="種類" options={[['out', '支出'], ['in', '收入']]} value={f.kind} onPick={(kind) => set({ kind, cat: '', invoice: null })} />
+          {!editing && f.kind === 'out' && (f.invoice ? <Receipt invoice={f.invoice} onClear={() => set(BLANK)} /> : <button type="button" className="btn scan-btn" onClick={() => { setError(''); setScanning(true); }}><Icon name="scan" />掃發票</button>)}
           {!editing && f.kind === 'out' && often.length > 0 && <div className="chips" role="group" aria-label="常記的">{often.map((x) => <button key={x.name} type="button" onClick={() => set({ name: x.name, amount: String(x.amount), cat: x.cat, quick: true })}>{x.name} {money(x.amount)}</button>)}</div>}
           <div className="dish-line money-line">
             <label>項目<input value={f.name} maxLength={40} placeholder={f.kind === 'in' ? '例如：薪水' : '例如：早餐'} onChange={(e) => set({ name: e.target.value, ...(f.quick && { cat: '', quick: false }) })} /></label>
@@ -113,6 +124,7 @@ export function Ledger({ id, box, entries, notes, readOnly, shared }) {
           <div className="row"><button className="btn primary grow" disabled={run.busy}>{editing ? '存好修改' : '記下來'}</button>
             {editing && <button type="button" className="btn" onClick={stop}>取消</button>}</div>
         </form>
+        {scanning && <Scan onFound={scanned} onClose={() => setScanning(false)} />}
       </Slip>}
 
       {entries.length > 0 && <Slip title="找紀錄">

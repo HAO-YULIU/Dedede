@@ -25,6 +25,9 @@ const ICONS = {
   back: <path d="M14.500 5.500L8 12l6.500 6.500" />,
   next: <path d="M9.500 5.500L16 12l-6.500 6.500" />,
   swap: <path d="M4 9h15l-4-4M20 15H5l4 4" />,
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  scan: <><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" /><path d="M8 8h3v3H8zM13.500 8H16v2.500M8 13.500V16h2.500M13 13h3v3h-3z" /></>,
+  prize: <><path d="M5 3h14v18l-2.500-1.800L14.300 21 12 19.200 9.700 21l-2.200-1.800L5 21z" /><path d="M12 6.500l1.200 2.500 2.800.4-2 1.900.5 2.700-2.500-1.300-2.500 1.300.5-2.700-2-1.900 2.800-.4z" /></>,
   add: <path d="M12 5v14M5 12h14" />,
   user: <><circle cx="12" cy="8" r="4" /><path d="M4 21q0-7 8-7t8 7" /></>,
 };
@@ -35,6 +38,7 @@ export const HOW = {
   fx: '記下手上的外幣，照每天的匯率換成台幣。',
   loan: '填金額和期數，馬上算出每個月要付多少。',
   fixed: '先加項目。每個月付了就按「這個月付了」，會自動記進帳裡。',
+  prize: '掃過的發票會自動對獎，紙本的輸入末 3 碼就好。',
   share: '加入對方的 Gmail，選他只能看，還是也能改。',
 };
 export const Icon = ({ name }) => <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>;
