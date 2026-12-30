@@ -4,7 +4,8 @@ import { ask, askDelete } from './ask.jsx';
 import { CATS, IN_CATS, catName, dateInput, findEntries, fixedState, frequent, guessCat, guessInCat, isSpend, monthKey, monthParts, monthReport, noonOf } from './diary.js';
 import { toCsv } from './tools.js';
 import { drop, put, swap } from './store.js';
-import { Say } from './icons.jsx';
+import { Icon, Say } from './icons.jsx';
+import { Stamp } from './passbook.jsx';
 import { Slip, clear, dayText, money, saveCsv, tidy, useAction, useNow } from './ui.jsx';
 
 const BLANK = { kind: 'out', name: '', amount: '', cat: '', date: '' };
@@ -21,6 +22,7 @@ export const Choice = ({ label, options, value, onPick }) => (
 
 /** 以前記的收入沒有分類，算「其他收入」。 */
 const inName = (cat) => catName(IN_CATS.some(([c]) => c === cat) ? cat : 'income');
+const catIcon = (e) => (e.kind === 'in' ? (IN_CATS.some(([c]) => c === e.cat) ? e.cat : 'income') : CATS.some(([c]) => c === e.cat) ? e.cat : 'other');
 /** 匯出成 CSV，由舊到新。 */
 export const exportLedger = (entries) => saveCsv('收支紀錄', toCsv([
   ['日期', '項目', '分類', '支出', '收入'],
@@ -88,10 +90,10 @@ export function Ledger({ id, box, entries, notes, readOnly, shared }) {
     run.once(() => swap(box, 'notes', limits.map((n) => n.id), { kind: 'limit', name: '每月上限', amount: +tidy(text) }), +tidy(text) ? '上限設好了' : '已取消上限');
   };
   const row = (e, withDay) => (
-    <li key={e.id}><span className="grow">{e.name}<small>{withDay && `${dateInput(e.createdAt).replaceAll('-', '/')}，`}{e.kind === 'in' ? inName(e.cat) : catName(e.cat)}</small></span>
+    <li key={e.id} className="entry"><span className="cat" data-in={e.kind === 'in' || undefined}><Icon name={catIcon(e)} /></span><span className="grow">{e.name}<small>{withDay && `${dateInput(e.createdAt).replaceAll('-', '/')}，`}{e.kind === 'in' ? inName(e.cat) : catName(e.cat)}</small></span>
       <b className={`num ${e.kind === 'in' ? 'fine' : ''}`}>{e.kind === 'in' && '+'}{money(e.amount)}</b>
-      {!readOnly && <span className="acts"><button className="link" aria-label={`修改 ${e.name}`} onClick={() => edit(e)}>修改</button>
-        <button className="link" aria-label={`刪除 ${e.name}`} onClick={async () => { if (await askDelete(e.name)) { await run(() => drop(box, 'spends', e.id), '已刪除'); if (editing?.id === e.id) stop(); } }}>刪除</button></span>}</li>
+      {!readOnly && <span className="acts"><button className="tool" aria-label={`修改 ${e.name}`} onClick={() => edit(e)}><Icon name="edit" /></button>
+        <button className="tool" aria-label={`刪除 ${e.name}`} onClick={async () => { if (await askDelete(e.name)) { await run(() => drop(box, 'spends', e.id), '已刪除'); if (editing?.id === e.id) stop(); } }}><Icon name="trash" /></button></span>}</li>
   );
 
   return (
@@ -105,7 +107,7 @@ export function Ledger({ id, box, entries, notes, readOnly, shared }) {
             <label>項目<input value={f.name} maxLength={40} placeholder={f.kind === 'in' ? '例如：薪水' : '例如：早餐'} onChange={(e) => set({ name: e.target.value, ...(f.quick && { cat: '', quick: false }) })} /></label>
             <label>金額<input value={f.amount} inputMode="numeric" placeholder="0" onChange={(e) => set({ amount: tidy(e.target.value) })} /></label>
           </div>
-          <div className="chips cats" role="group" aria-label="分類">{cats.map(([c, name]) => <button key={c} type="button" aria-pressed={!!(f.cat || f.name.trim()) && cat === c} onClick={() => set({ cat: c })}>{name}</button>)}</div>
+          <div className="chips cats" role="group" aria-label="分類">{cats.map(([c, name]) => <button key={c} type="button" aria-pressed={!!(f.cat || f.name.trim()) && cat === c} onClick={() => set({ cat: c })}><Icon name={c} />{name}</button>)}</div>
           <label className="inline">日期<input type="date" max={today} value={f.date || today} onChange={(e) => set({ date: e.target.value })} /></label>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="row"><button className="btn primary grow" disabled={run.busy}>{editing ? '存好修改' : '記下來'}</button>
@@ -123,15 +125,15 @@ export function Ledger({ id, box, entries, notes, readOnly, shared }) {
         </>}
       </Slip>}
 
-      {!finding && <section className="slip">
+      {!finding && <section className="slip book-page">
         <header className="month-nav">
-          <button className="round-btn" aria-label="上個月" onClick={() => setBack(back + 1)}>‹</button>
+          <button className="round-btn" aria-label="上個月" onClick={() => setBack(back + 1)}><Icon name="back" /></button>
           <h2>{year === monthParts(monthKey(now)).year ? '' : `${year} 年 `}{month} 月</h2>
-          <button className="round-btn" aria-label="下個月" disabled={back === 0} onClick={() => setBack(back - 1)}>›</button>
+          <button className="round-btn" aria-label="下個月" disabled={back === 0} onClick={() => setBack(back - 1)}><Icon name="next" /></button>
         </header>
         <dl className="figures">
-          <div><dt>花了</dt><dd className="num yuan">{money(r.spent)}</dd></div>
-          {r.earned > 0 && <><div><dt>收入</dt><dd className="num fine yuan">{money(r.earned)}</dd></div><div><dt>剩下</dt><dd className={`num yuan ${r.earned < r.spent ? 'late' : ''}`}>{money(r.earned - r.spent)}</dd></div></>}
+          <div><dt>支出</dt><dd className="num yuan">{money(r.spent)}</dd></div>
+          {r.earned > 0 && <><div><dt>收入</dt><dd className="num fine yuan">{money(r.earned)}</dd></div><div><dt>結餘</dt><dd className={`num yuan ${r.earned < r.spent ? 'late' : ''}`}>{money(r.earned - r.spent)}</dd></div></>}
         </dl>
         {back === 0 && !shared && (limit > 0
           ? <div className="limit"><Meter value={r.spent} max={limit} label={`上限 ${money(limit)} 元，已花 ${money(r.spent)} 元`} />
@@ -177,9 +179,9 @@ export function Fixed({ box, entries, notes }) {
     <Slip id="fixed" title="固定支出" note={total ? `每月 ${money(total)} 元` : ''}>
       {!list.length && <Say icon="fixed">還沒有項目。像房租、手機費、影音訂閱，加進來就不會忘記。</Say>}
       <ul className="lines">{list.map((x) => (
-        <li key={x.fix.id}><span className="grow"><b>{x.fix.name}</b><small>每月 {x.fix.day} 號，<span className={!x.s.paid && x.s.left <= 0 ? 'late' : ''}>{x.s.paid ? '這個月付了' : x.s.left < 0 ? `過了 ${-x.s.left} 天` : x.s.left === 0 ? '今天要付' : `還有 ${x.s.left} 天`}</span></small></span><b className="num yuan">{money(x.fix.amount)}</b>
+        <li key={x.fix.id}><span className="grow"><b>{x.fix.name}</b><small>每月 {x.fix.day} 號，<span className={!x.s.paid && x.s.left <= 0 ? 'late' : ''}>{x.s.paid ? '這個月付了' : x.s.left < 0 ? `過了 ${-x.s.left} 天` : x.s.left === 0 ? '今天要付' : `還有 ${x.s.left} 天`}</span></small></span>{x.s.paid && <Stamp />}<b className="num yuan">{money(x.fix.amount)}</b>
           <span className="acts">{!x.s.paid && <button className="pill" disabled={run.busy} onClick={() => pay(x)}>這個月付了</button>}
-            <button className="link" aria-label={`刪除 ${x.fix.name}`} onClick={async () => { if (await askDelete(x.fix.name, '以後不會再提醒，已經記進帳裡的不受影響。')) run(() => drop(box, 'notes', x.fix.id), '已刪除'); }}>刪除</button></span></li>
+            <button className="tool" aria-label={`刪除 ${x.fix.name}`} onClick={async () => { if (await askDelete(x.fix.name, '以後不會再提醒，已經記進帳裡的不受影響。')) run(() => drop(box, 'notes', x.fix.id), '已刪除'); }}><Icon name="trash" /></button></span></li>
       ))}</ul>
     </Slip>
     <Slip title="加一項固定支出">

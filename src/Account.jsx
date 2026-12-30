@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { ask } from './ask.jsx';
 import { bindEmail, errorText, googleLogin, login, logout, register, resetPassword, startAnonymous } from './auth.js';
-import { file } from './site.js';
+import { Booklet } from './passbook.jsx';
 import { Check, Slip, useAction } from './ui.jsx';
 
 function EmailForm({ button, note, fresh, needEmailOnly, onSubmit, children }) {
@@ -65,10 +65,11 @@ export function Entrance({ invited }) {
   return (
     <main className="entrance">
       <header className="hero">
-        <img className="logo" src={file('icon-512.png')} alt="" width="96" height="96" />
-        <h1>{invited ? '有人分享資產給你' : '個人資產'}</h1>
+        <Booklet title="個人資產" />
+        {invited && <h2>有人分享資產給你</h2>}
         <p>{invited ? '用對方加進名單的那個 Google 帳號登入，就看得到。' : '記帳、股票、外幣和分期放在一起，隨時看到自己的淨資產。'}</p>
       </header>
+      <div className="door">
       <section className="slip"><GoogleButton /><p className="muted center">資料存在雲端，換手機登入都還在。</p></section>
       {mode === 'reset' ? (
         <Slip title="重設密碼">
@@ -90,6 +91,7 @@ export function Entrance({ invited }) {
         </details>
       )}
       {!invited && <button className="link center" disabled={run.busy} onClick={() => run.once(startAnonymous)}>先不登入，直接試用</button>}
+      </div>
     </main>
   );
 }

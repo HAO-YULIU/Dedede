@@ -14,7 +14,7 @@ export function Bars({ rows, total, show = money }) {
 }
 
 // 分類用的顏色，順序固定（相鄰的顏色色弱的人也分得出來）；每一塊旁邊都有名稱和數字，不只靠顏色。
-const HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac'];
+const HUES = ['#187a57', '#c9861a', '#3f6fd0', '#b3508a'];
 /** 一條分成幾塊，看各佔多少。負的或 0 的不畫，但還是會列在下面。 */
 export function Split({ rows, label }) {
   const total = rows.reduce((t, r) => t + Math.max(0, r.value), 0);
@@ -69,11 +69,11 @@ export function Trend({ points }) {
     <Slip title="持股市值走勢" note="近一個月">
       <figure className="trend">
         <figcaption aria-live="polite"><span>{dayText(when)}</span><b className="num">{money(value)} 元</b>{at > 0 && <small className={change > 0 ? 'rise' : change < 0 ? 'fall' : ''}>比 {dayText(points[0][0])}{change === 0 ? '一樣' : `${change > 0 ? '多' : '少'} ${money(Math.abs(change))} 元`}</small>}</figcaption>
-        <svg viewBox="0 0 320 104" tabIndex="0" role="img" aria-label={`近一個月最低 ${money(low)} 元，最高 ${money(high)} 元，左右鍵看每一天`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setOn(null)} onKeyDown={key} onBlur={() => setOn(null)}>
+        <svg viewBox="0 0 320 104" preserveAspectRatio="none" tabIndex="0" role="img" aria-label={`近一個月最低 ${money(low)} 元，最高 ${money(high)} 元，左右鍵看每一天`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setOn(null)} onKeyDown={key} onBlur={() => setOn(null)}>
           <path d="M6 16h308M6 96h308" stroke="var(--line)" vectorEffect="non-scaling-stroke" />
           {on !== null && <path d={`M${x(at)} 8v92`} stroke="var(--field)" vectorEffect="non-scaling-stroke" />}
-          <polyline points={points.map(([, v], i) => `${x(i)},${y(v)}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-          <circle cx={x(at)} cy={y(value)} r="4.500" fill="var(--accent)" stroke="var(--paper)" strokeWidth="2" />
+          <polyline points={points.map(([, v], i) => `${x(i)},${y(v)}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          {[[13, 'var(--paper)'], [9, 'var(--accent)']].map(([size, color]) => <path key={size} d={`M${x(at)} ${y(value)}h.01`} stroke={color} strokeWidth={size} strokeLinecap="round" vectorEffect="non-scaling-stroke" />)}
         </svg>
         <p className="ends"><span>{shortDay(points[0][0])}</span><span>最低 {money(low)}，最高 {money(high)}</span><span>{shortDay(points[last][0])}</span></p>
         <details className="fold"><summary>看數字</summary><table className="matrix wide-table"><thead><tr><th>日期</th><th>市值（元）</th></tr></thead><tbody>{points.map(([t, v]) => <tr key={t}><th scope="row">{dayText(t)}</th><td>{money(v)}</td></tr>).reverse()}</tbody></table></details>

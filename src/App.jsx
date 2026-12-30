@@ -3,7 +3,7 @@ import { Account, Entrance } from './Account.jsx';
 import { Asker } from './ask.jsx';
 import { watchUser } from './auth.js';
 import { Icon } from './icons.jsx';
-import { file } from './site.js';
+import { Emblem } from './passbook.jsx';
 import { Loading, Toast } from './ui.jsx';
 import Wealth from './Wealth.jsx';
 
@@ -58,8 +58,8 @@ export default function App() {
       <Safe>
         {user === undefined ? <Loading /> : !user ? <Entrance invited={!!route.owner} /> : (
           <>
-            <header className="top"><a href="#/"><img src={file('icon-192.png')} alt="" width="36" height="36" /><b>個人資產</b></a>
-              <a className="who-am-i" href="#/me" aria-current={route.me ? 'page' : undefined}><Icon name="user" /><span>{user.email || '試用中'}</span></a></header>
+            <header className="top"><a href="#/"><Emblem /><b>個人資產</b></a>
+              <a className="who-am-i" href="#/me" aria-current={route.me ? 'page' : undefined}><span>{user.email || '試用中'}</span><i><Icon name="user" /></i></a></header>
             {route.me ? <Account user={user} /> : <Wealth key={`${user.uid}/${route.owner || ''}`} user={user} uid={user.uid} owner={route.owner} tab={route.tab} />}
           </>
         )}
